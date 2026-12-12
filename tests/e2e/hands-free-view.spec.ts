@@ -30,6 +30,48 @@ async function wholePageVisible(page: Page, number: number) {
   }).toBeLessThanOrEqual(2);
 }
 
+test("performance mode fits the score without a camera and restores the reading layout", async ({ page }, testInfo) => {
+  await openReader(page);
+  const native = page.frameLocator("pdfjs-viewer-element iframe");
+  const toolbar = native.locator("#toolbarContainer");
+  const zoom = native.locator("#scaleSelect");
+  const toggle = page.getByRole("button", { name: "Performance mode", exact: true });
+  await zoom.selectOption("page-width");
+  await native.locator("#secondaryToolbarToggle").click();
+  await native.locator("#spreadOdd").click();
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(toolbar).toBeHidden();
+  await expect(zoom).toHaveValue("page-fit");
+  await expect(native.locator("#spreadNone")).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("button", { name: "Next page", exact: true }).click();
+  await wholePageVisible(page, 2);
+  await expect(page.getByText("Page 2 of 3", { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("performance.png") });
+  await page.setViewportSize({ width: 820, height: 960 });
+  await wholePageVisible(page, 2);
+  await expect(page.getByText("Page 2 of 3", { exact: true })).toBeVisible();
+  await native.locator("#viewerContainer").press("Escape");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(toolbar).toBeVisible();
+  await expect(zoom).toHaveValue("page-width");
+  await expect(native.locator("#spreadOdd")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByText("Page 2 of 3", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect(page.getByText("Page 3 of 3", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Previous page", exact: true }).click();
+  await expect(page.getByText("Page 2 of 3", { exact: true })).toBeVisible();
+  await toggle.click();
+  await expect(toolbar).toBeHidden();
+  await page.getByRole("button", { name: "Back to library" }).click();
+  await page.getByRole("button", { name: "Open Gesture Reader E2E Guide", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Next page", exact: true })).toBeEnabled();
+  await expect(toolbar).toBeVisible();
+  await expect(zoom).toHaveValue("page-width");
+  await expect(native.locator("#spreadOdd")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByText("Page 2 of 3", { exact: true })).toBeVisible();
+});
+
 test("hands-free setup offers an explicit whole-page fit without changing page or bookmarks", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await openReader(page);

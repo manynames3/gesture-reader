@@ -124,6 +124,12 @@ export function GestureReaderApp() {
   const [importing, setImporting] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [gestureEnabled, setGestureEnabled] = useState(false);
+  const [performanceMode, setPerformanceMode] = useState(false);
+  const performanceButton = useRef<HTMLButtonElement>(null);
+  const exitPerformance = useCallback(() => {
+    setPerformanceMode(false);
+    performanceButton.current?.focus({ preventScroll: true });
+  }, []);
   const [gesturePanelOpen, setGesturePanelOpen] = useState(false);
   const shortSetup = useShortGestureSetup();
   const setupModal = gestureEnabled && gesturePanelOpen && shortSetup;
@@ -136,6 +142,11 @@ export function GestureReaderApp() {
     previousSetupModalRef.current = setupModal;
   }, [setupModal]);
   const [cameraStatus, setCameraStatus] = useState<GestureStatus>("off");
+  const [gestureHint, setGestureHint] = useState("");
+  const updateCameraStatus = useCallback((status: GestureStatus, hint: string) => {
+    setCameraStatus(status);
+    setGestureHint(hint);
+  }, []);
   const [pageAnimating, setPageAnimating] = useState(false);
   const [readerReady, setReaderReady] = useState(false);
   const [viewerInteracting, setViewerInteracting] = useState(false);
@@ -398,6 +409,7 @@ export function GestureReaderApp() {
     sourceRef.current = null;
     setActiveSource(undefined);
     setActiveDocument(undefined);
+    setPerformanceMode(false);
     setGestureEnabled(false);
     setGesturePanelOpen(false);
     setBookmarkMenuOpen(false);
@@ -537,6 +549,10 @@ export function GestureReaderApp() {
         return;
       }
       if (setupModal) return;
+      if (event.key === "Escape" && performanceMode && !bookmarkMenuOpen && !viewerInteracting) {
+        exitPerformance();
+        return;
+      }
       if (
         target?.closest("input, textarea, select, [contenteditable], .gesture-panel, #page-bookmarks")
       ) {
@@ -552,7 +568,7 @@ export function GestureReaderApp() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeDocument, bookmarkMenuOpen, dispatchPageTurn, gesturePanelOpen, setupModal]);
+  }, [activeDocument, bookmarkMenuOpen, dispatchPageTurn, exitPerformance, gesturePanelOpen, performanceMode, setupModal, viewerInteracting]);
 
   const toggleBookmark = useCallback(() => {
     if (!activeDocument) return;
@@ -670,6 +686,19 @@ export function GestureReaderApp() {
                 </span>
               </span>
             </div>
+            <button
+              ref={performanceButton}
+              type="button"
+              className={`icon-button performance-toggle${performanceMode ? " is-active" : ""}`}
+              disabled={!readerReady || pageAnimating}
+              aria-pressed={performanceMode}
+              aria-label="Performance mode"
+              title={performanceMode ? "Exit performance mode (Esc)" : "Performance mode · fit one page and hide PDF tools"}
+              onClick={() => setPerformanceMode(current => !current)}
+            >
+              <span aria-hidden="true">{performanceMode ? "×" : "⛶"}</span>
+              <span className="performance-label">{performanceMode ? "Exit" : "Perform"}</span>
+            </button>
           </div>
 
           <div className="reader-page-controls" aria-label="Page controls">
@@ -778,7 +807,7 @@ export function GestureReaderApp() {
                 if (gestureEnabled) {
                   setGesturePanelOpen((current) => !current);
                 } else {
-                  setCameraStatus("requesting");
+                  updateCameraStatus("requesting", "Starting…");
                   setGestureEnabled(true);
                   // Begin reading immediately; setup is available on demand.
                   setGesturePanelOpen(false);
@@ -786,13 +815,17 @@ export function GestureReaderApp() {
               }}
               aria-pressed={gestureEnabled}
               aria-expanded={gesturePanelOpen}
+              aria-describedby={gestureEnabled ? "gesture-hint" : undefined}
               aria-label={gestureEnabled ? "Gesture controls" : "Enable gestures"}
               title={gestureEnabled ? "Show or hide gesture setup" : "Enable gestures"}
             >
               <span className="gesture-button__hand" aria-hidden="true">
-                ◉
+                {gestureEnabled && cameraStatus === "error" ? "!" : "◉"}
               </span>
-              <span className="gesture-button__label">{gestureEnabled ? "Gesture controls" : "Enable gestures"}</span>
+              <span className="gesture-button__label">
+                {gestureEnabled ? "Gesture controls" : "Enable gestures"}
+                {gestureEnabled && <span id="gesture-hint" role="status">{gestureHint}</span>}
+              </span>
             </button>
           </div>
         </header>
@@ -839,6 +872,8 @@ export function GestureReaderApp() {
         >
           <PdfReader
             inert={setupModal}
+            performanceMode={performanceMode}
+            onExitPerformance={exitPerformance}
             key={`${activeDocument.id}-${readerGeneration}`}
             document={activeDocument}
             source={activeSource}
@@ -854,10 +889,11 @@ export function GestureReaderApp() {
           {gestureEnabled && (
             <GesturePanel
               enabled={gestureEnabled}
+              currentPage={activeDocument.reading.currentPage}
               open={gesturePanelOpen}
               navigationBusy={pageAnimating}
               readerReady={readerReady}
-              wholePageFitted={activeDocument.reading.zoom === "page-fit"}
+              wholePageFitted={performanceMode || activeDocument.reading.zoom === "page-fit"}
               onFitPage={fitWholePage}
               paused={
                 !readerReady ||
@@ -868,7 +904,7 @@ export function GestureReaderApp() {
               }
               onDisable={disableGestures}
               onClose={closeGesturePanel}
-              onStatusChange={setCameraStatus}
+              onStatusChange={updateCameraStatus}
               onGesture={handleGesture}
             />
           )}
@@ -974,7 +1010,7 @@ export function GestureReaderApp() {
 
       {documents.length === 0 ? <section className="library-hero">
         <div className="library-hero__copy">
-          <p className="eyebrow">Your private reading desk</p>
+          <p className="eyebrow">Gesture Reader 1.3 · Hands-free PDFs</p>
           <h1>Turn the page.<br />Keep your hands free.</h1>
           <p>
             Read, search, bookmark, and navigate PDFs with an open-palm swipe
@@ -995,9 +1031,13 @@ export function GestureReaderApp() {
             >
               Choose your first PDF
             </button>
-            <span>or drop files anywhere</span>
+            {!isDesktop && <a className="secondary-button mac-download" href="https://github.com/manynames3/gesture-reader/releases/download/v1.3.0/Gesture-Reader-1.3.0-arm64.dmg" rel="noreferrer" aria-describedby="mac-requirements">
+              <span aria-hidden="true">↓</span> Download for Mac
+            </a>}
           </div>
-          <p className="gesture-start-note">Open your PDF, choose Enable gestures, then Fit whole page for hands-free reading. Head tilt starts automatically; choose Gesture controls to switch to palm swipes. Made for playing music, conducting, and reading with limited hand movement.</p>
+          {!isDesktop && <p id="mac-requirements">Apple silicon · 1.3.0 · 130 MB DMG · Not notarized. macOS may block installation.</p>}
+          <p className="gesture-start-note">Drop a PDF here and choose Enable gestures. Start with a gentle 8° tilt or switch to palm swipes. Choose Fit whole page for hands-free reading, or Perform to hide the PDF toolbar.</p>
+          {!isDesktop && <p className="gesture-start-note">On iPhone or iPad, open this page in Safari and use Share → Add to Home Screen. Native Apple apps are in development.</p>}
         </div>
         <div className="gesture-demo" aria-label="Swipe right for the next page">
           <div className="gesture-demo__halo gesture-demo__halo--one" />
@@ -1255,7 +1295,8 @@ export function GestureReaderApp() {
 
       {!isDesktop && !loading && <OfflineStatus />}
       <footer className="library-footer">
-        <span>Gesture Reader 1.2.1</span>
+        <span>Gesture Reader 1.3.0</span>
+        {!isDesktop && <a href="https://github.com/manynames3/gesture-reader/releases/tag/v1.3.0" rel="noreferrer" target="_blank">Mac download &amp; release notes ↗</a>}
         <span>No account · No uploads · No telemetry</span>
       </footer>
 

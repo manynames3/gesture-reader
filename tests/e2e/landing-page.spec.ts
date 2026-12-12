@@ -19,10 +19,14 @@ test("the landing page explains controls without requesting the camera", async (
   await expect(page.getByText("Swipe right → next or left → previous. Return to center to repeat.", { exact: true })).toBeVisible();
   await expect(page.getByText("Camera stays off until you enable gestures.", { exact: false })).toBeVisible();
   await expect(page.getByText("Fit whole page for hands-free reading", { exact: false })).toBeVisible();
+  const download = page.getByRole("link", { name: "Download for Mac" });
+  await expect(download).toHaveAttribute("href", "https://github.com/manynames3/gesture-reader/releases/download/v1.3.0/Gesture-Reader-1.3.0-arm64.dmg");
+  await expect(download).toHaveAccessibleDescription(/Apple silicon.*Not notarized/);
   for (const width of [1440, 390, 280]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(page.getByRole("button", { name: "Choose your first PDF", exact: true })).toBeVisible();
     await expect(mark).toBeVisible();
+    await expect(download).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: test.info().outputPath(`landing-${width}.png`), fullPage: true });
   }

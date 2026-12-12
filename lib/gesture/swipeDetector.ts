@@ -71,7 +71,10 @@ const LOST_HAND_FRAME_LIMIT = 2;
 const LOST_HAND_TIME_LIMIT = 300;
 const MAX_REACQUIRE_JUMP = 0.14;
 const RESET_NO_HAND_FRAMES = 2;
-const RESET_NEUTRAL_FRAMES = 2;
+// A return crossing the middle at swipe speed is still part of the first turn.
+const RESET_STABLE_STEP = 0.009;
+const MIN_RETURN_TRAVEL = 0.045;
+const PREPARATION_RANGE = 0.035;
 const RESET_NEUTRAL_DISTANCE = 0.06;
 const MIN_DIRECTIONAL_STEPS = 2;
 const MIN_MEANINGFUL_STEP = 0.01;
@@ -97,6 +100,9 @@ export class SwipeDetector {
   private requiresReset = false;
   private resetFrames = 0;
   private neutralX = 0.5;
+  private turnSign = 0;
+  private furthestX = 0;
+  private resetSample?: PalmSample;
   private sensitivity: GestureSensitivity;
   private tracking = false;
   private lastOpenAt = Number.NEGATIVE_INFINITY;
@@ -120,6 +126,7 @@ export class SwipeDetector {
     this.clearTracking();
     this.requiresReset = false;
     this.resetFrames = 0;
+    this.resetSample = undefined;
     this.lastTimestamp = Number.NEGATIVE_INFINITY;
   }
 
@@ -256,6 +263,12 @@ export class SwipeDetector {
       && Math.abs(sample.x - previous.x) + MOTION_EPSILON >= MIN_MEANINGFUL_STEP) {
       // Standing still is not part of the swipe's duration or speed.
       this.trajectory = [previous];
+    } else if (previous && Math.abs(sample.x - previous.x) > PREPARATION_RANGE &&
+        (previous.x - this.trajectory[0].x) * (sample.x - previous.x) < 0 &&
+        range(this.trajectory.map(point => point.x)) <= PREPARATION_RANGE &&
+        range(this.trajectory.map(point => point.y)) <= PREPARATION_RANGE) {
+      // Ignore a small wind-up without trimming a larger arc or recoil.
+      this.trajectory = [previous];
     }
     if (this.trajectory.at(-1)?.timestamp !== sample.timestamp) {
       this.trajectory.push(sample);
@@ -338,6 +351,9 @@ export class SwipeDetector {
       confidence: this.lockConfidence,
     };
     this.neutralX = first.x;
+    this.turnSign = direction;
+    this.furthestX = sample.x;
+    this.resetSample = undefined;
     this.requiresReset = true;
     this.resetFrames = 0;
     this.clearTracking();
@@ -346,6 +362,7 @@ export class SwipeDetector {
 
   private handleReset(sample: PalmSample) {
     if (!sample.handPresent) {
+      this.resetSample = undefined;
       this.resetFrames += 1;
       if (this.resetFrames >= RESET_NO_HAND_FRAMES) {
         this.finishReset();
@@ -353,21 +370,25 @@ export class SwipeDetector {
       return;
     }
 
-    const canRecenter =
-      sample.palmExtended &&
-      Math.abs(sample.x - this.neutralX) <= RESET_NEUTRAL_DISTANCE + MOTION_EPSILON;
-    if (!canRecenter) {
-      this.resetFrames = 0;
-      return;
-    }
-
-    this.resetFrames += 1;
-    if (this.resetFrames >= RESET_NEUTRAL_FRAMES) {
+    this.resetFrames = 0;
+    if ((sample.x - this.furthestX) * this.turnSign > 0) this.furthestX = sample.x;
+    // A swipe can end at screen center. Require actual travel back before
+    // accepting either the starting position or the center as a new rest.
+    const returned = (this.furthestX - sample.x) * this.turnSign;
+    const nearRest = Math.min(Math.abs(sample.x - this.neutralX), Math.abs(sample.x - 0.5))
+      <= RESET_NEUTRAL_DISTANCE + MOTION_EPSILON;
+    const previous = this.resetSample;
+    this.resetSample = sample.palmExtended && nearRest && returned >= MIN_RETURN_TRAVEL
+      ? sample : undefined;
+    if (this.resetSample && previous &&
+        sample.timestamp - previous.timestamp <= LOST_HAND_TIME_LIMIT &&
+        Math.abs(sample.x - previous.x) <= RESET_STABLE_STEP + MOTION_EPSILON) {
       this.finishReset();
     }
   }
 
   private finishReset() {
+    this.resetSample = undefined;
     this.requiresReset = false;
     this.resetFrames = 0;
     this.clearTracking();

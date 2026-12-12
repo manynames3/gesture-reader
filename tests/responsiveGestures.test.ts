@@ -10,6 +10,139 @@ const palm = (timestamp: number, x: number) => ({ timestamp, x, y: 0.5, confiden
 const face = (timestamp: number, rollDegrees: number) => ({ timestamp, rollDegrees, facePresent: true, quality: 0.9 });
 
 describe("responsive gesture contract", () => {
+  it("handles 640 repeated or alternating tilts at different thresholds and frame rates", () => {
+    for (const fps of [8, 12, 15, 20]) {
+      for (const degrees of [3, 8, 12, 25]) {
+        const detector = new HeadTiltDetector();
+        detector.setTiltDegrees(degrees);
+        let frame = 0;
+        function push(angle: number) {
+          const offset = 4 + .35 * Math.sin(frame * 1.13);
+          return detector.push(face(frame++ * 1000 / fps, offset + angle));
+        }
+        for (let n = 0; n < 12; n++) push(0);
+        for (let n = 0; n < 40; n++) {
+          const sign = [1, -1, -1, 1][n % 4];
+          const angles = [.25, .55, 1, 1, .7, 0, 0];
+          const turns = angles.flatMap((fraction, i) => {
+            const event = push(sign * fraction * (degrees + 1));
+            return event ? [{ frame: i, direction: event.direction }] : [];
+          });
+          expect(turns, `${degrees}°, ${fps} FPS, tilt ${n}`).toEqual([
+            { frame: 3, direction: sign > 0 ? "right" : "left" },
+          ]);
+        }
+      }
+    }
+  });
+
+  it("turns exactly once on each of 480 alternating and repeated swipes", () => {
+    for (const fps of [8, 12, 15, 20]) {
+      for (const sensitivity of ["low", "medium", "high"] as const) {
+        const detector = new SwipeDetector(sensitivity);
+        let index = 0;
+        for (let n = 0; n < 40; n++) {
+          const sign = [1, -1, -1, 1][n % 4];
+          const start = n === 0 ? -.08 : 0;
+          const motion = [start, start + .07, start + .15, start + .23, .16, .08, 0, 0];
+          const turns = motion.flatMap(x => {
+            const jitter = .003 * Math.sin(index * 1.7);
+            return detector.push(palm(index++ * 1000 / fps, .5 + sign * x + jitter))?.direction ?? [];
+          });
+          expect(turns, `${sensitivity}, ${fps} FPS, swipe ${n}`).toEqual([sign > 0 ? "right" : "left"]);
+        }
+      }
+    }
+  });
+
+  it("rejects two-frame tracking jumps but follows a gradual larger tilt", () => {
+    const head = new HeadTiltDetector();
+    const angles = [0, 0, 0, 0, 0, 0, 0, 20, 20, 0, 0, 4, 9, 16];
+    const turns = angles.flatMap((roll, i) => head.push(face(i * 60, roll)) ? [i] : []);
+    expect(turns).toEqual([13]);
+  });
+  it("ignores slow recoils across the middle, including off-center starts", () => {
+    for (const sign of [-1, 1]) {
+      for (const step of [.01, .015, .02, .025, .035, .06]) {
+        const detector = new SwipeDetector();
+        const offsets = [-.24, -.16, -.08, 0, .08, .16];
+        for (let x = .16 - step; x >= -.24; x -= step) offsets.push(x);
+        const turns = offsets.flatMap((x, i) =>
+          detector.push(palm(i * 60, .5 + sign * x))?.direction ?? []);
+        expect(turns, `step ${step}`).toEqual([sign > 0 ? "right" : "left"]);
+      }
+    }
+  });
+
+  it("rejects single spikes, stale frames and interrupted resets", () => {
+    const d = new HeadTiltDetector();
+    for (let t = 0; t <= 300; t += 50) d.push(face(t, 0));
+    for (const sample of [face(350, 10), face(350, 10), face(400, 0), face(450, 10),
+      { ...face(500, 10), quality: 0.1 }, face(550, 0), face(600, 10), face(960, 10)]) {
+      expect(d.push(sample)).toBeUndefined();
+    }
+    expect(d.push(face(1020, 10))?.direction).toBe("right");
+    d.push(face(1080, 0));
+    d.push(face(1800, 0));
+    expect(d.getMetrics().state).toBe("cooldown");
+    d.push(face(1860, 0));
+    expect(d.getMetrics().state).toBe("ready");
+  });
+
+  it.each([8, 12, 15, 20])("keeps ten synthetic minutes of reading quiet at %i FPS", (fps) => {
+    const head = new HeadTiltDetector();
+    const hand = new SwipeDetector();
+    const turns = [];
+    for (let i = 0; i < fps * 600; i++) {
+      const t = i * 1000 / fps;
+      const spike = i % 171 === 54;
+      const lost = i % 223 === 19;
+      const angle = Math.sin(t / 2800) * 3.7 + Math.cos(t / 300) * .6;
+      const tilt = head.push({ ...face(t, spike ? 10 : angle), facePresent: !lost });
+      const swipe = hand.push({ ...palm(t, spike ? .72 : .5 + Math.sin(t / 2400) * .045
+        + Math.sin(t / 113) * .009), handPresent: !lost });
+      if (tilt || swipe) turns.push(t);
+    }
+    expect(turns).toEqual([]);
+  });
+  it.each([8, 12, 15, 20])("confirms a brief tilt on the second sample at %i FPS", (fps) => {
+    for (const sign of [-1, 1]) {
+      const detector = new HeadTiltDetector();
+      const tick = 1000 / fps;
+      for (let i = 0; i < 12; i++) detector.push(face(i * tick, 3));
+      const results = [10, 10, 0, 0, -10, -10, 0].flatMap((angle, i) => {
+        const event = detector.push(face((i + 12) * tick, 3 + angle * sign));
+        return event ? [[i, event.direction]] : [];
+      });
+      expect(results).toEqual([[1, sign > 0 ? "right" : "left"], [5, sign > 0 ? "left" : "right"]]);
+    }
+  });
+
+  it.each([1, -1])("can reset at frame center after an off-center start (%i)", (sign) => {
+    for (const sensitivity of ["low", "medium", "high"] as const) {
+      const detector = new SwipeDetector(sensitivity);
+      const offsets = [-.08, 0, .08, .16, .08, 0, .005, -.08, -.16, -.24];
+      const turns = offsets.flatMap((x, i) => detector.push(palm(i * 65, .5 + sign * x))?.direction ?? []);
+      expect(turns).toEqual(sign > 0 ? ["right", "left"] : ["left", "right"]);
+    }
+  });
+
+  it.each([1, -1])("ignores small reverse preparation before a swipe (%i)", (sign) => {
+    const detector = new SwipeDetector();
+    const turns = [0, -.02, .05, .13].flatMap((x, i) =>
+      detector.push(palm(i * 65, .5 + sign * x))?.direction ?? []);
+    expect(turns).toEqual([sign > 0 ? "right" : "left"]);
+  });
+
+  it("never rearms on a held endpoint or a continuous return through screen center", () => {
+    for (const sign of [-1, 1]) {
+      const detector = new SwipeDetector();
+      const offsets = [-.24, -.16, -.08, 0, 0, 0, .10, .16, .09, .04, 0, -.05, -.12, -.20, -.24];
+      const turns = offsets.flatMap((x, i) => detector.push(palm(i * 65, .5 + sign * x))?.direction ?? []);
+      expect(turns).toEqual([sign > 0 ? "right" : "left"]);
+    }
+  });
+
   it.each([1, -1])("recognizes a moving palm without a stationary lock (%s)", (sign) => {
     const detector = new SwipeDetector();
     const detections = [0, 50, 100, 150].flatMap((time, index) => {

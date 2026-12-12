@@ -132,6 +132,8 @@ for (const mode of ["palm", "head"] as const) {
     await page.setViewportSize({ width: 390, height: 640 });
     await expect(page.getByText("Page 2 of 3", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Enable gestures", exact: true }).click();
+    await expect(page.locator("#gesture-hint")).toHaveText("Fix camera", { timeout: 25_000 });
+    await page.getByRole("button", { name: "Gesture controls", exact: true }).click();
     await expect(page.locator(".camera-frame__status")).toHaveText("Camera needs attention", { timeout: 25_000 });
     expect(failures).toBeGreaterThan(0);
     expect((await snapshot(page)).tracks).toEqual(["ended"]);
@@ -161,6 +163,8 @@ for (const failedMode of ["palm", "head"] as const) {
     await page.context().route(`**/vendor/mediapipe/models/${model}-float16-v1.task`, (route) => route.fulfill({ status: 503, body: "Local asset unavailable" }));
     await openReader(page, failedMode);
     await page.getByRole("button", { name: "Enable gestures", exact: true }).click();
+    await expect(page.locator("#gesture-hint")).toHaveText("Fix camera", { timeout: 25_000 });
+    await page.getByRole("button", { name: "Gesture controls", exact: true }).click();
     await expect(page.locator(".camera-frame__status")).toHaveText("Camera needs attention", { timeout: 25_000 });
     expect((await snapshot(page)).tracks).toEqual(["ended"]);
     await page.getByRole("button", { name: failedMode === "palm" ? "Head tilt" : "Palm swipe", exact: true }).click();
@@ -178,6 +182,8 @@ test("a stalled worker releases the camera, clears stale metrics, ignores late t
   await page.getByRole("button", { name: "Enable gestures", exact: true }).click();
   await expect.poll(async () => (await snapshot(page)).workers.at(-1)?.frames ?? 0, { timeout: 20_000 }).toBeGreaterThan(5);
   await page.evaluate(() => (window as unknown as TrackingHarness).stallTracking());
+  await expect(page.locator("#gesture-hint")).toHaveText("Fix camera", { timeout: 25_000 });
+  await page.getByRole("button", { name: "Gesture controls", exact: true }).click();
   await expect(page.locator(".camera-frame__status")).toHaveText("Camera needs attention", { timeout: 12_000 });
   await expect(page.locator(".gesture-panel .inline-alert")).toContainText("stopped responding");
   await expect(page.getByLabel("Gesture tracking metrics")).toContainText("— FPS");

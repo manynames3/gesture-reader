@@ -451,6 +451,8 @@ test.describe("Gesture Reader", () => {
     await page.getByRole("button", { name: "Enable gestures" }).click();
     // Enabling starts in head mode without a setup modal blocking the PDF.
     await expect(page.locator(".gesture-panel")).toHaveClass(/gesture-panel--collapsed/);
+    await page.evaluate(() => Reflect.get(window, "__setGestureFrame")({ mode: "head", state: "ready", facePresent: true, rollDegrees: 0, neutralRollDegrees: 0, holdProgress: 0 }));
+    await expect(page.locator("#gesture-hint")).toHaveText("Tilt ready");
     await expect(page.getByRole("button", { name: "Next page", exact: true })).toBeEnabled();
     const rapidTurnTiming = await page.evaluate(async () => {
       Reflect.get(window, "__setGestureFrame")({ mode: "head", state: "ready", facePresent: true, rollDegrees: 0, neutralRollDegrees: 0, holdProgress: 0 });
@@ -512,7 +514,7 @@ test.describe("Gesture Reader", () => {
     await page.setViewportSize({ width: 1280, height: 720 });
 
     // Closing a practice session must not silently consume later gestures.
-    await page.getByRole("button", { name: "Start calibration" }).click();
+    await page.getByRole("button", { name: "Practice turns" }).click();
     await expect(page.getByText("Practice mode · gestures won’t turn pages")).toBeVisible();
     await page.getByRole("button", { name: "Close gesture setup" }).click();
     await expect(page.getByRole("button", { name: "Gesture controls", exact: true })).toBeFocused();
@@ -521,11 +523,11 @@ test.describe("Gesture Reader", () => {
     await page.getByRole("button", { name: "Previous page", exact: true }).click();
     await expect(page.getByText("Page 1 of 3", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Gesture controls", exact: true }).click();
-    await page.getByRole("button", { name: "Start calibration" }).click();
-    await page.getByRole("button", { name: "Cancel calibration" }).click();
+    await page.getByRole("button", { name: "Practice turns" }).click();
+    await page.getByRole("button", { name: "Cancel practice" }).click();
     await expect(page.getByText("Practice mode · gestures won’t turn pages")).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Start calibration" }).click();
+    await page.getByRole("button", { name: "Practice turns" }).click();
     await expect(
       page.getByText("Raise your whole open palm into view"),
     ).toBeVisible();
@@ -569,7 +571,7 @@ test.describe("Gesture Reader", () => {
       });
     });
     await expect(
-      page.getByText("Spread your fingers toward the camera"),
+      page.getByText("Turn your palm toward the camera"),
     ).toBeVisible();
     await page.evaluate(() => {
       (
@@ -593,7 +595,8 @@ test.describe("Gesture Reader", () => {
     await expect(
       page.getByText("Palm ready — swipe left"),
     ).toBeVisible();
-    await expect(page.getByText("No lock needed")).toBeVisible();
+    await expect(page.getByText("Swipe sideways")).toBeVisible();
+    await expect(page.locator("#gesture-hint")).toHaveText("Practice");
 
     await page.evaluate(() => {
       (
@@ -641,7 +644,7 @@ test.describe("Gesture Reader", () => {
       });
     });
     await expect(
-      page.getByText("Lower your hand briefly to reset"),
+      page.getByText("Return to center or lower your hand"),
     ).toBeVisible();
     await page.evaluate(() => {
       (
@@ -700,9 +703,9 @@ test.describe("Gesture Reader", () => {
     ] as const) {
       await page.waitForTimeout(350);
       await page.getByLabel("Reverse page-turn direction").setChecked(inverted);
-      await expect(page.getByText(inverted
-        ? /Left swipe advances; right swipe goes back/
-        : /Right swipe advances; left swipe goes back/)).toBeVisible();
+      await expect(page.locator(".gesture-directions")).toContainText(inverted
+        ? "Swipe left to go forward, right to go back"
+        : "Swipe right to go forward, left to go back");
       await page.evaluate((direction) =>
         (window as unknown as { __emitGesture(direction: "left" | "right"): void }).__emitGesture(direction), direction);
       await expect(page.getByText(`Page ${target} of 3`, { exact: true })).toBeVisible();
@@ -864,7 +867,7 @@ test.describe("Gesture Reader", () => {
       await expect(page.getByText("Page 2 of 3", { exact: true })).toBeVisible();
       await expect(page.locator(".pdf-stage")).toHaveAttribute("inert", "");
       await expect(page.locator(".camera-frame__status")).not.toContainText("Now on page");
-      await setup.getByRole("button", { name: "Start calibration" }).click();
+      await setup.getByRole("button", { name: "Practice turns" }).click();
       await page.evaluate(() =>
         (window as unknown as { __emitGesture(direction: "left" | "right"): void }).__emitGesture("left"));
       await expect(setup.locator(".calibration-progress .is-complete")).toHaveCount(1);

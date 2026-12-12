@@ -99,7 +99,8 @@ describe("desktop managed library", () => {
     expect(full.stream.closed).toBe(true);
     expect(await readBytes(library, record.id, "bytes=-8")).toEqual(bytes.subarray(-8));
     expect(await readBytes(library, record.id, `bytes=${bytes.length - 8}-`)).toEqual(bytes.subarray(-8));
-    expect(await readBytes(library, record.id, "bytes=0-999999999")).toEqual(bytes);
+    // Compare the entire 2 MiB in native code, not millions of JS properties.
+    expect(Buffer.compare(await readBytes(library, record.id, "bytes=0-999999999"), bytes)).toBe(0);
     for (const range of ["bytes=-0", `bytes=${bytes.length}-`, "bytes=8-2", "bytes=999999999999999999999-"]) {
       await expect(library.readRange(record.id, range)).rejects.toMatchObject({ code: "ERR_PDF_RANGE", total: bytes.length });
     }

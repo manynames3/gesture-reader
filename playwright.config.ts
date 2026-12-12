@@ -7,7 +7,7 @@ export default defineConfig({
   retries: 0,
   reporter: [["list"]],
   use: {
-    baseURL: "http://localhost:4173",
+    baseURL: "http://localhost:34174",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     video: "retain-on-failure",
@@ -19,9 +19,9 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: "npm run dev -- --host 0.0.0.0 --port 4173",
-    url: "http://localhost:4173",
-    reuseExistingServer: true,
+    command: "npm run dev -- --host localhost --port 34174",
+    url: "http://localhost:34174",
+    reuseExistingServer: false,
     timeout: 120_000,
   },
 });

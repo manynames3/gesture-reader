@@ -56,6 +56,9 @@ const CALIBRATION_MIN_DURATION = 250;
 const CALIBRATION_MAX_RANGE = 5;
 const MAX_SAMPLE_GAP = 300;
 const MIN_HOLD_SAMPLES = 2;
+// Large abrupt jumps need median confirmation. Normal tilts can start
+// on the first raw observation and confirm on the next filtered sample.
+const MAX_DIRECT_STEP_DEGREES = 14;
 const MIN_RESET_SAMPLES = 2;
 const BASELINE_ADAPTATION_MS = 30_000;
 const MIN_QUALITY = 0.25;
@@ -173,10 +176,13 @@ export class HeadTiltDetector {
     if (gap > MAX_SAMPLE_GAP) {
       this.recentRolls = [];
       this.clearCandidate();
+      this.neutralSamples = 0;
+      this.neutralStartedAt = Number.NEGATIVE_INFINITY;
       if (this.state === "holding") this.state = "ready";
       if (this.state === "calibrating") this.calibration = [];
     }
 
+    const previousRoll = this.recentRolls.at(-1);
     this.recentRolls.push(input.rollDegrees);
     this.recentRolls = this.recentRolls.slice(-3);
     this.currentRoll = median(this.recentRolls);
@@ -217,12 +223,19 @@ export class HeadTiltDetector {
     }
 
     if (this.state === "ready") {
-      if (Math.abs(delta) < config.enterDegrees || Math.abs(rawDelta) < config.enterDegrees || Math.sign(rawDelta) !== Math.sign(delta)) {
-        this.adaptNeutral(input.timestamp, delta, config, previousValidAt);
+      if (Math.abs(rawDelta) < config.enterDegrees) {
+        if (gap <= MAX_SAMPLE_GAP && Math.abs(rawDelta) <= config.neutralDegrees) {
+          this.adaptNeutral(input.timestamp, delta, config, previousValidAt);
+        }
+        return undefined;
+      }
+      const jump = previousRoll !== undefined &&
+        Math.abs(input.rollDegrees - previousRoll) > MAX_DIRECT_STEP_DEGREES;
+      if (jump && (Math.abs(delta) < config.enterDegrees || Math.sign(rawDelta) !== Math.sign(delta))) {
         return undefined;
       }
       this.state = "holding";
-      this.candidateDirection = delta < 0 ? "left" : "right";
+      this.candidateDirection = rawDelta < 0 ? "left" : "right";
       this.holdSamples = 1;
       return undefined;
     }

@@ -19,6 +19,8 @@ import type {
 
 interface PdfReaderProps {
   inert?: boolean;
+  performanceMode: boolean;
+  onExitPerformance(): void;
   document: DocumentRecord;
   source: PdfSource;
   commandBus: ReaderCommandBus;
@@ -51,6 +53,7 @@ interface ViewerApplication {
     update(): void;
     _location?: { pageNumber: number; left: number; top: number } | null;
     _getVisiblePages?(): { ids?: Set<number> };
+    _setCurrentPageNumber?(page: number, resetCurrentPageView: boolean): boolean;
     scrollPageIntoView?(options: {
       pageNumber: number;
       destArray?: [null, { name: "XYZ" }, number, number, null];
@@ -68,6 +71,8 @@ function layoutFromModes(scrollMode: number, spreadMode: number): ReaderLayout {
 
 export function PdfReader({
   inert = false,
+  performanceMode,
+  onExitPerformance,
   document,
   source,
   commandBus,
@@ -77,6 +82,9 @@ export function PdfReader({
   onError,
 }: PdfReaderProps) {
   const elementRef = useRef<PdfjsViewerElement>(null);
+  const viewerRef = useRef<ViewerApplication | undefined>(undefined);
+  const temporaryFit = useRef(false);
+  const selectedSpreadPage = useRef<number | undefined>(undefined);
   const initialReadingRef = useRef(document.reading);
   const stateRef = useRef(document.reading);
   const onReadingChangeRef = useRef(onReadingChange);
@@ -103,6 +111,48 @@ export function PdfReader({
     void element.initPromise.then(apply).catch(() => undefined);
     return () => { disposed = true; };
   }, [componentReady, inert]);
+
+  useLayoutEffect(() => {
+    const app = viewerRef.current;
+    const frame = elementRef.current?.iframe?.contentDocument;
+    if (!performanceMode || !viewerReady || !app || !frame) return;
+    const viewer = app.pdfViewer;
+    const previous = { scroll: viewer.scrollMode, spread: viewer.spreadMode, scale: viewer.currentScaleValue };
+    const sidebar = frame.getElementById("viewsManagerToggleButton");
+    const wasOpen = sidebar?.getAttribute("aria-expanded") === "true";
+    function applyLayout(scroll: number, spread: number, scale: string, pageNumber: number) {
+      selectedSpreadPage.current = spread ? pageNumber : undefined;
+      viewer.spreadMode = spread;
+      viewer.scrollMode = scroll;
+      viewer.currentScaleValue = scale;
+      // A spread can expose two fully visible pages. PDF.js defaults to
+      // the first unless the desired page is explicitly selected again.
+      viewer.currentPageNumber = pageNumber;
+      viewer.scrollPageIntoView?.({ pageNumber });
+      viewer.update();
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented && !frame?.querySelector("dialog[open]")) {
+        onExitPerformance();
+      }
+    }
+    const startPage = viewer.currentPageNumber;
+    temporaryFit.current = true;
+    frame.documentElement.classList.add("performance-view");
+    app.viewsManager.close();
+    applyLayout(3, 0, "page-fit", startPage);
+    frame.addEventListener("keydown", escape);
+    return () => {
+      frame.removeEventListener("keydown", escape);
+      const page = viewer.currentPageNumber;
+      frame.documentElement.classList.remove("performance-view");
+      if (frame.defaultView && app.pdfDocument) {
+        if (wasOpen && sidebar?.getAttribute("aria-expanded") === "false") sidebar.click();
+        applyLayout(previous.scroll, previous.spread, previous.scale, page);
+      }
+      temporaryFit.current = false;
+    };
+  }, [performanceMode, viewerReady, onExitPerformance]);
 
   useEffect(() => {
     // Bookmarks belong to the library UI, not PDF.js. Keep viewer events from
@@ -220,6 +270,8 @@ export function PdfReader({
       // Native startup events must not overwrite the saved page/zoom while
       // PDF.js is still applying its own history and mixed-page correction.
       if (!restored) return;
+      // Keep page turns and bookmarks, but never persist the stage layout.
+      if (temporaryFit.current && ("zoom" in patch || "layout" in patch)) return;
       stateRef.current = {
         ...stateRef.current,
         ...patch,
@@ -250,6 +302,7 @@ export function PdfReader({
         app.pdfViewer.scrollMode = 0;
         app.pdfViewer.spreadMode = 0;
       }
+      selectedSpreadPage.current = app.pdfViewer.spreadMode ? targetPage : undefined;
       app.pdfViewer.currentPageNumber = targetPage;
       if (element.getBoundingClientRect().width < 640) app.viewsManager.close();
       resizeViewer();
@@ -290,6 +343,9 @@ export function PdfReader({
           #toolbarContainer {
             box-shadow: none !important;
           }
+          .performance-view #mainContainer > .toolbar { display: none !important; }
+          .performance-view #viewerContainer { top: 0 !important; }
+          .performance-view .pdfViewer .page { margin: 0 auto !important; border: none !important; }
           /* PDF.js assumes a 350px-wide desktop. True interface zoom can
              make the iframe narrower; never lay pages out off-screen. */
           #mainContainer { min-width: 0 !important; }
@@ -355,6 +411,7 @@ export function PdfReader({
         const initialized = await element.initPromise;
         if (disposed || !initialized.viewerApp) return;
         app = initialized.viewerApp as unknown as ViewerApplication;
+        viewerRef.current = app;
         // The pinned PDF.js viewer uses this filename for both native details
         // and downloads. Blob/managed URLs have no source name; never replace
         // their URL with a local path or reopen/rewrite the PDF to supply one.
@@ -368,6 +425,7 @@ export function PdfReader({
             if (!app?.pdfDocument) {
               throw new Error("PDF viewer is not ready");
             }
+            selectedSpreadPage.current = app.pdfViewer.spreadMode ? page : undefined;
             app.pdfViewer.currentPageNumber = page;
             // The native setter scrolls immediately, but its scroll listener
             // updates the cached location on a later frame. A resize in that
@@ -451,6 +509,9 @@ export function PdfReader({
           window.setTimeout(syncInteractionPause, 0);
         };
         viewerDocument?.addEventListener("focusin", syncInteractionPause);
+        const clearSpreadSelection = () => { selectedSpreadPage.current = undefined; };
+        viewerDocument?.addEventListener("pointerdown", clearSpreadSelection, true);
+        viewerDocument?.addEventListener("keydown", clearSpreadSelection, true);
         viewerDocument?.addEventListener("focusout", handleFocusOut);
         if (viewerDocument?.body) {
           interactionObserver = new MutationObserver(syncInteractionPause);
@@ -462,6 +523,8 @@ export function PdfReader({
           });
         }
         cleanupViewerInteraction = () => {
+          viewerDocument?.removeEventListener("pointerdown", clearSpreadSelection, true);
+          viewerDocument?.removeEventListener("keydown", clearSpreadSelection, true);
           viewerDocument?.removeEventListener(
             "focusin",
             syncInteractionPause,
@@ -491,8 +554,21 @@ export function PdfReader({
             | { pageNumber?: unknown }
             | undefined;
           const firstVisiblePage = Number(location?.pageNumber);
-          const currentPage = app?.pdfViewer.currentPageNumber;
-          const visiblePages = app?.pdfViewer._getVisiblePages?.().ids;
+          const viewer = app?.pdfViewer;
+          if (!viewer) return;
+          const visiblePages = viewer._getVisiblePages?.().ids;
+          const selected = selectedSpreadPage.current;
+          if (selected && viewer.spreadMode && viewer.currentPageNumber !== selected) {
+            // PDF.js 5.5 selects the first visible sheet on every spread
+            // refresh. Keep an explicit selection only within the same pair.
+            const pair = (page: number) => Math.floor((page - viewer.spreadMode) / 2);
+            if (pair(selected) === pair(viewer.currentPageNumber) && visiblePages?.has(selected)) {
+              viewer._setCurrentPageNumber?.(selected, false);
+            } else {
+              selectedSpreadPage.current = undefined;
+            }
+          }
+          const currentPage = viewer.currentPageNumber;
           if (currentPage !== undefined && (currentPage === firstVisiblePage || visiblePages?.has(currentPage))) {
             pageNavigator?.confirm(currentPage);
           }
@@ -641,6 +717,7 @@ export function PdfReader({
         resolveViewerReady(false);
       }
       pageNavigator?.dispose();
+      viewerRef.current = undefined;
       resizeObserver?.disconnect();
       cleanupNativeResize?.();
       cleanupNativeFit?.();

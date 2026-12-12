@@ -13,6 +13,7 @@ export interface HeadRollMeasurement {
 const FIRST_EYE = [33, 133, 159, 145] as const;
 const SECOND_EYE = [362, 263, 386, 374] as const;
 const MIN_EYE_DISTANCE = 0.08;
+const MIN_EYE_PIXELS = 24;
 const MAX_EYE_DISTANCE = 0.6;
 const MAX_DEPTH_RATIO = 0.35;
 const MAX_ROLL_DEGREES = 45;
@@ -75,9 +76,12 @@ export function extractHeadRoll(
     Math.abs((right.z ?? 0) - (left.z ?? 0)) /
     Math.max(eyeDistance, Number.EPSILON);
   const rollDegrees = -(Math.atan2(dy, dx) * 180) / Math.PI;
+  // A fixed percentage rejected distant, still measurable faces on wide
+  // cameras. Keep the normalized fallback for dimensionless landmarks.
+  const minimumSpan = frameWidth === 1 ? MIN_EYE_DISTANCE : MIN_EYE_PIXELS / frameWidth;
 
   if (
-    eyeDistance < MIN_EYE_DISTANCE ||
+    eyeDistance < minimumSpan ||
     eyeDistance > MAX_EYE_DISTANCE ||
     depthRatio > MAX_DEPTH_RATIO ||
     !Number.isFinite(rollDegrees) ||

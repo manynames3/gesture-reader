@@ -10,6 +10,7 @@ import {
 import { useShortGestureSetup } from "@/lib/ui/useShortGestureSetup";
 import { BrowserGestureEngine } from "@/lib/gesture/browserGestureEngine";
 import { createCameraFrameCapture } from "@/lib/gesture/cameraFrameCapture";
+import { captureDue, nextCaptureTime } from "@/lib/gesture/framePacing";
 import { openPalmThresholdForSensitivity } from "@/lib/gesture/swipeDetector";
 import type {
   GestureEvent,
@@ -21,6 +22,7 @@ import type {
 
 interface GesturePanelProps {
   enabled: boolean;
+  currentPage: number;
   open: boolean;
   paused: boolean;
   navigationBusy: boolean;
@@ -29,7 +31,7 @@ interface GesturePanelProps {
   onFitPage(): Promise<NavigationResult>;
   onDisable(): void;
   onClose(): void;
-  onStatusChange(status: GestureStatus): void;
+  onStatusChange(status: GestureStatus, hint: string): void;
   onGesture(
     direction: "left" | "right",
     source: "palmSwipe" | "headTilt",
@@ -45,7 +47,7 @@ const statusCopy: Record<GestureStatus, string> = {
   ready: "Ready for an open palm",
   hand: "Palm detected — swipe",
   head: "Head movement detected",
-  cooldown: "Return your hand to its starting point",
+  cooldown: "Center or lower your hand",
   paused: "Paused",
   error: "Camera needs attention",
 };
@@ -72,6 +74,7 @@ function savePreference(key: string, value: unknown) {
 
 export function GesturePanel({
   enabled,
+  currentPage,
   open,
   paused,
   navigationBusy,
@@ -130,7 +133,6 @@ export function GesturePanel({
   const [fps, setFps] = useState(0);
   const [confidence, setConfidence] = useState(0);
   const [handPresent, setHandPresent] = useState(false);
-  const [, setArmProgress] = useState(0);
   const [facePresent, setFacePresent] = useState(false);
   const [rollDegrees, setRollDegrees] = useState(0);
   const [neutralRollDegrees, setNeutralRollDegrees] = useState(0);
@@ -149,9 +151,24 @@ export function GesturePanel({
   // Native Page Fit can also resolve a failed attempt; do not keep its obsolete error.
   if (wholePageFitted && fitError) setFitError("");
 
+  const visibleStatus = paused && enabled && status !== "error" ? "paused" : status;
+  const practicing = calibration !== "off";
   useEffect(() => {
-    onStatusChange(paused && enabled ? "paused" : status);
-  }, [enabled, onStatusChange, paused, status]);
+    function hint() {
+      switch (visibleStatus) {
+        case "off": return "";
+        case "loading": case "requesting": return "Starting…";
+        case "error": return "Fix camera";
+        case "paused": return "Paused";
+      }
+      if (practicing) return "Practice";
+      if (visibleStatus === "cooldown") return inputMode === "head" ? "Center head" : "Center hand";
+      if (inputMode === "palm") return visibleStatus === "hand" ? "Palm ready" : "Show palm";
+      if (!facePresent) return "Show face";
+      return headState === "calibrating" ? "Center head" : "Tilt ready";
+    }
+    onStatusChange(visibleStatus, hint());
+  }, [facePresent, headState, inputMode, onStatusChange, practicing, visibleStatus]);
 
   // Camera events do not wait for passive effects. Update every event guard
   // before paint so the first gesture after a modal closes is not discarded.
@@ -237,7 +254,6 @@ export function GesturePanel({
           setFps(0);
           setConfidence(0);
           setHandPresent(false);
-          setArmProgress(0);
           setFacePresent(false);
           setHoldProgress(0);
           setHoldDirection(undefined);
@@ -252,7 +268,6 @@ export function GesturePanel({
         setFps(event.fps);
         setConfidence(event.confidence);
         setHandPresent(event.handPresent);
-        setArmProgress(event.armProgress);
         setFacePresent(event.facePresent);
         setRollDegrees(event.rollDegrees);
         setNeutralRollDegrees(event.neutralRollDegrees);
@@ -324,7 +339,7 @@ export function GesturePanel({
         .then((result) => {
           if (turnFeedbackGenerationRef.current !== feedbackGeneration) return;
           if (result.status === "confirmed") {
-            showTurnFeedback(`Now on page ${result.to}`, 1_800);
+            showTurnFeedback(`Now on page ${result.to}`, 750);
           } else if (result.reason === "boundary") {
             showTurnFeedback("No page in that direction", 1_800);
           } else if (result.reason === "busy") {
@@ -358,7 +373,7 @@ export function GesturePanel({
     let stream: MediaStream | undefined;
     let activeTrack: MediaStreamTrack | undefined;
     let currentStreamDeviceId = "";
-    let lastFrameAt = 0;
+    let nextFrameAt = 0;
     let lastFrameId: number | undefined;
     const engine = new BrowserGestureEngine();
     const preview = videoRef.current;
@@ -398,7 +413,7 @@ export function GesturePanel({
         !pausedRef.current &&
         document.visibilityState === "visible" &&
         frameId !== lastFrameId &&
-        timestamp - lastFrameAt >= 50
+        captureDue(nextFrameAt, timestamp)
       ) {
         try {
           if (!captureFrame) return;
@@ -409,7 +424,7 @@ export function GesturePanel({
             return;
           }
           if (engine.submitFrame(bitmap, timestamp)) {
-            lastFrameAt = timestamp;
+            nextFrameAt = nextCaptureTime(nextFrameAt, timestamp);
             lastFrameId = frameId;
           }
         } catch {
@@ -645,12 +660,14 @@ export function GesturePanel({
   }, [cameraGeneration, deviceId, enabled, handleEngineEvent]);
 
   const openPalmThreshold = openPalmThresholdForSensitivity(sensitivity);
-  const visibleStatus = paused && enabled ? "paused" : status;
   const relativeRoll = rollDegrees - neutralRollDegrees;
   const headDirection = holdDirection ?? (relativeRoll < 0 ? "left" : "right");
+  // A keyboard or PDF toolbar turn can supersede the last gesture feedback.
+  const feedback = turnFeedback.startsWith("Now on page ") && turnFeedback !== `Now on page ${currentPage}`
+    ? "" : turnFeedback;
   const cameraStatus = visibleStatus === "error" || visibleStatus === "paused"
     ? statusCopy[visibleStatus]
-    : turnFeedback ||
+    : feedback ||
     (inputMode === "head"
       ? visibleStatus === "requesting" ||
         visibleStatus === "loading"
@@ -668,7 +685,7 @@ export function GesturePanel({
         ? !handPresent
           ? "Raise your open palm into view"
           : confidence < openPalmThreshold
-            ? "Hand seen — spread your fingers"
+            ? "Face your palm toward the camera"
             : "Open palm ready — swipe now"
         : visibleStatus === "hand"
           ? "Open palm ready — swipe now"
@@ -678,7 +695,7 @@ export function GesturePanel({
   const calibrationPrompt =
     inputMode === "head"
       ? calibration === "off"
-        ? "Calibrate head tilts"
+        ? "Try both directions"
         : calibration === "complete"
           ? "Both directions are ready"
           : visibleStatus === "requesting" || visibleStatus === "loading"
@@ -695,7 +712,7 @@ export function GesturePanel({
                       ? `Moving ${calibrationDirection}`
                       : `Centered — tilt your head ${calibrationDirection}`
       : calibration === "off"
-        ? "Calibrate page turns"
+        ? "Try both directions"
         : calibration === "complete"
           ? "Both directions are ready"
           : visibleStatus === "requesting" || visibleStatus === "loading"
@@ -703,17 +720,17 @@ export function GesturePanel({
             : visibleStatus === "error"
               ? "Camera needs attention"
               : visibleStatus === "cooldown"
-                ? "Lower your hand briefly to reset"
+                ? "Return to center or lower your hand"
                 : !handPresent
                   ? "Raise your whole open palm into view"
                   : confidence < openPalmThreshold
-                    ? "Spread your fingers toward the camera"
+                    ? "Turn your palm toward the camera"
                     : `Palm ready — swipe ${calibrationDirection}`;
   const calibrationHint =
     calibrationFeedback ||
     (inputMode === "head"
       ? calibration === "off"
-        ? "The camera first learns your comfortable center, then checks one deliberate tilt each way."
+        ? "Try a tilt each way without turning pages."
         : calibration === "complete"
           ? `${inverted ? "Left tilt advances; right tilt goes back." : "Right tilt advances; left tilt goes back."} ${setupModal ? "Finish, then close setup to turn pages." : "Finish to enable page turns."}`
           : visibleStatus === "cooldown"
@@ -724,11 +741,11 @@ export function GesturePanel({
                 ? `Use a comfortable ${headTiltDegrees}° tilt. Adjust the movement amount to suit you.`
                 : "Keep your full face visible and look toward the screen."
       : calibration === "off"
-        ? `${inverted ? "Left swipe advances; right swipe goes back." : "Right swipe advances; left swipe goes back."} Move directly, then return to your starting point. No palm lock is needed.`
+        ? "Try a swipe each way without turning pages."
         : calibration === "complete"
           ? `${inverted ? "Left swipe advances; right swipe goes back." : "Right swipe advances; left swipe goes back."} ${setupModal ? "Finish, then close setup to turn pages." : "Finish to enable page turns."}`
           : visibleStatus === "cooldown"
-            ? "Return to your starting point, or lower your hand, then swipe again."
+            ? "Let your hand settle, then swipe again."
             : visibleStatus === "hand"
               ? "Keep your palm facing the camera and move across about one fifth of the preview."
               : handPresent
@@ -750,7 +767,6 @@ export function GesturePanel({
     setStatus("ready");
     setConfidence(0);
     setHandPresent(false);
-    setArmProgress(0);
     setFacePresent(false);
     setHoldProgress(0);
     setHeadState("calibrating");
@@ -783,7 +799,6 @@ export function GesturePanel({
     setFps(0);
     setConfidence(0);
     setHandPresent(false);
-    setArmProgress(0);
     setFacePresent(false);
     setRollDegrees(0);
     setNeutralRollDegrees(0);
@@ -880,7 +895,7 @@ export function GesturePanel({
       <p className="gesture-directions">
         {inputMode === "head"
           ? `Tilt ${inverted ? "left" : "right"} to go forward, ${inverted ? "right" : "left"} to go back. Return to center between turns.`
-          : `Swipe ${inverted ? "left" : "right"} to go forward, ${inverted ? "right" : "left"} to go back. Return to your starting point between turns.`}
+          : `Swipe ${inverted ? "left" : "right"} to go forward, ${inverted ? "right" : "left"} to go back. Center or lower your hand between turns.`}
       </p>
 
       <div className="whole-page-control">
@@ -929,7 +944,7 @@ export function GesturePanel({
         </p>
       )}
 
-      <p className="sr-only" role="status">{turnFeedback ? `Navigation: ${turnFeedback}` : ""}</p>
+      <p className="sr-only" role="status">{feedback ? `Navigation: ${feedback}` : ""}</p>
 
       <div className="gesture-metrics" aria-label="Gesture tracking metrics">
         <span>{fps || "—"} FPS</span>
@@ -944,7 +959,7 @@ export function GesturePanel({
         ) : (
           <>
             <span>{Math.round(confidence * 100)}% open palm</span>
-            <span>{visibleStatus === "cooldown" ? "Return to start" : "No lock needed"}</span>
+            <span>{visibleStatus === "cooldown" ? "Recenter" : visibleStatus === "hand" ? "Swipe sideways" : "Show palm"}</span>
           </>
         )}
       </div>
@@ -1019,7 +1034,7 @@ export function GesturePanel({
 
       <div className="calibration-card">
         <div>
-          <p className="eyebrow">Two-step check</p>
+          <p className="eyebrow">Optional practice</p>
           {calibration !== "off" && <p className="calibration-mode">Practice mode · gestures won’t turn pages</p>}
           <strong aria-live="polite">{calibrationPrompt}</strong>
           <p className="calibration-hint">{calibrationHint}</p>
@@ -1040,14 +1055,14 @@ export function GesturePanel({
           onClick={handleCalibrationButton}
         >
           {calibration === "off"
-            ? "Start calibration"
+            ? "Practice turns"
             : calibration === "complete"
               ? "Finish"
               : "Restart"}
         </button>
         {(calibration === "left" || calibration === "right") && (
           <button type="button" className="text-button calibration-cancel" onClick={endCalibration}>
-            Cancel calibration
+            Cancel practice
           </button>
         )}
       </div>

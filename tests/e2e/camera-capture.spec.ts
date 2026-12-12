@@ -87,6 +87,7 @@ for (const resizeBehavior of ["supported", "rejected", "ignored", "failed"] as c
     await page.getByRole("button", { name: "Open Gesture Reader E2E Guide", exact: true }).click();
     await expect(page.getByRole("button", { name: "Next page", exact: true })).toBeEnabled();
     await page.getByRole("button", { name: "Enable gestures", exact: true }).click();
+    await page.getByRole("button", { name: "Gesture controls", exact: true }).click();
     if (resizeBehavior === "failed") {
       await expect(page.locator(".camera-frame__status")).toHaveText("Camera needs attention", { timeout: 20_000 });
       await expect(page.getByRole("button", { name: "Try camera again", exact: true })).toBeVisible();
@@ -98,7 +99,7 @@ for (const resizeBehavior of ["supported", "rejected", "ignored", "failed"] as c
     }
     await expect.poll(async () => (await snapshot()).dimensions.length, { timeout: 20_000 }).toBeGreaterThan(8);
     expect((await snapshot()).dimensions.every(([width, height]) => width === 640 && height === 360)).toBe(true);
-    await page.getByRole("button", { name: "Head tilt", exact: true }).click();
+    await page.getByRole("button", { name: "Palm swipe", exact: true }).click();
     const before = (await snapshot()).dimensions.length;
     await expect.poll(async () => (await snapshot()).dimensions.length, { timeout: 20_000 }).toBeGreaterThan(before + 8);
     expect((await snapshot()).dimensions.every(([width, height]) => width === 640 && height === 360)).toBe(true);
@@ -115,7 +116,7 @@ for (const resizeBehavior of ["supported", "rejected", "ignored", "failed"] as c
       expect((await snapshot()).dimensions).toHaveLength(heldCount);
       await page.getByRole("button", { name: "0 saved", exact: true }).click();
       await expect.poll(async () => (await snapshot()).dimensions.length).toBeGreaterThan(heldCount);
-      await page.screenshot({ path: testInfo.outputPath("1080p-head-setup.png") });
+      await page.screenshot({ path: testInfo.outputPath("1080p-palm-setup.png") });
       await page.evaluate(() => (window as unknown as CaptureHarness).deferCapture());
       await expect.poll(async () => (await snapshot()).pending).toBe(true);
     }

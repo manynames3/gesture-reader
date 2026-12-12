@@ -123,6 +123,8 @@ test("camera denial is honest, retryable, and never requests a microphone", asyn
   await page.getByRole("button", { name: "Enable gestures", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Camera needs attention" })).toBeVisible();
   await expect(page.getByText("Camera active", { exact: true })).toHaveCount(0);
+  await expect(page.locator("#gesture-hint")).toHaveText("Fix camera");
+  await page.getByRole("button", { name: "Gesture controls", exact: true }).click();
   await expect(page.getByRole("button", { name: "Try camera again" })).toBeVisible();
   await page.getByRole("button", { name: "Try camera again" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Camera needs attention" })).toBeVisible();

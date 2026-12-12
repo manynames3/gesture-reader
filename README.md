@@ -1,6 +1,14 @@
 # Gesture Reader
 
-[Open the web reader](https://gesture-reader.pages.dev) · [Source code](https://github.com/manynames3/gesture-reader) · [Quality audit and remaining checks](docs/product-quality-audit.md)
+[Open the web reader](https://gesture-reader.pages.dev) · [Download for Mac (Apple silicon)](https://github.com/manynames3/gesture-reader/releases/download/v1.3.0/Gesture-Reader-1.3.0-arm64.dmg) · [Release notes](https://github.com/manynames3/gesture-reader/releases/tag/v1.3.0) · [Quality audit](docs/product-quality-audit.md)
+
+**Version 1.3.0.** The 130 MB DMG contains the Electron Mac reader. It is ad-hoc signed, not notarized. macOS may block it. You can use the web reader without installing anything. Each installation has a separate local library.
+
+- **Mac:** Open the disk image and drag Gesture Reader to Applications. The SHA-256 digest is `2bae4d324dac3585e9e5baae47c5ab5d9e6a5b6049374d1d8727d2c9ad798c05`.
+- **iPhone and iPad:** Open the web reader in Safari and choose Share → Add to Home Screen for the installable web app. Native Apple builds are in development, not on the App Store.
+- **First turn:** Open a PDF, enable gestures and look straight ahead. Tilt right to advance, then return to center. The default is 8°. Switch to palm swipes under Gesture controls. Practice is optional.
+
+In synthetic replay, a 10° tilt took 50 ms to confirm after the first qualifying frame at 20 FPS, down from 100 ms. At 8 FPS it took 125 ms, down from 250 ms. These numbers exclude capture, vision inference and rendering. Physical first-attempt accuracy is still unverified.
 
 ![Gesture Reader — turn PDF pages without touching the computer](public/og.png)
 
@@ -43,8 +51,10 @@ The project follows three principles:
 
 ## Recent improvements
 
-- Version 1.2.1 lowers the default head tilt to 8° and fixes a floating-point
-  boundary that could reject a left swipe while accepting its mirrored right swipe.
+- Version 1.3.0 confirms ordinary tilts on the second observation, recognizes
+  off-center palm returns, and keeps a compact readiness hint above the page.
+- **Perform** fits one page and hides PDF tools. Exit with **Esc** or the
+  same button to restore the previous zoom and layout. No camera is required.
 - Head tilt by default, immediate palm tracking, no timed hold/cooldown, and
   ordered rapid turns. Adjustable head movement stays separate from speed.
 - Responsive reader and compact gesture setup, with an explicit **Fit whole page** action.
@@ -86,7 +96,7 @@ hands-on testing. No claim of “works every time” is made.
 - Consistent page directions: right head tilt or palm swipe advances; left
   head tilt or palm swipe goes back.
 - Mirrored preview, sensitivity settings, direction inversion, and a
-  two-direction calibration check.
+  two-direction practice check.
 - Head tilt by default, with an easy switch to palm swipes. No stationary palm
   lock, deliberate head hold, or fixed cooldown; return to center to repeat.
 - Automatic comfortable-head centering on camera activation; adjustable
@@ -152,11 +162,11 @@ command arrived. A queued relative turn chooses its absolute target only after
 the preceding turn finishes. Closing a PDF cancels its queued requests instead
 of delivering them to a different document.
 
-### Responsiveness targets (1.2)
+### Responsiveness targets (1.3)
 
 Designed for playing music, conducting, and readers who prefer head movement
-to hand controls. Supported camera distance remains 0.5–1.5 meters. Head tilt
-starts automatically when the camera is enabled; setup opens only on request.
+to hand controls. The target camera distance is 0.5–1.5 meters. Head tilt
+is the default. The last control method is remembered, and setup opens on request.
 Small comfortable movements can be selected without adding a delay.
 
 The physical acceptance targets are at least 9 of 10 deliberate attempts on
@@ -181,7 +191,8 @@ observes PDF.js's matching visible-page `updateviewarea` event. A relative
 ### Gesture pipeline
 
 When gestures are enabled, the app captures video-only frames at approximately
-640×480 and submits them to a dedicated worker. Only one frame may be in
+640×480 and submits them to a dedicated worker. A 20 Hz sampling clock tolerates
+small callback timing variations and skips missed intervals after stalls. Only one frame may be in
 flight, so a busy recognizer drops incoming frames instead of creating latency.
 MediaPipe's Gesture Recognizer, Face Landmarker, WASM, and both model assets are
 bundled locally. Palm and head control are exclusive modes, so the application
@@ -203,13 +214,17 @@ The deterministic swipe detector then:
 5. Uses finger-extension geometry during tracking, tolerating classifier blur while
    canceling a closed fist. A dropped landmark frame re-anchors the trajectory
    and requires fresh continuous movement.
-6. Emits exactly one direction, then latches until a hand-out or neutral
-   recenter. Two neutral observations reset it, without a timed cooldown.
+6. Emits one direction and waits for the hand to leave view for two frames or
+   to move back and settle near its starting point or the preview center.
+   Crossing the middle at speed and holding the end of the swipe are not resets.
 
 Head mode derives mirrored-preview roll from the eye line reported by Face
 Landmarker, corrected for camera aspect ratio. It automatically learns the
 reader's comfortable centered position, then checks a configurable 3–25° tilt
-across consecutive observations rather than imposing a timed hold. A tilt emits one
+across consecutive observations. An ordinary tilt starts on the first raw
+threshold crossing and requires confirmation from both the next observation
+and the median-filtered angle. Abrupt jumps over 14° get extra filtering.
+A tilt emits one
 page turn and cannot fire again until the reader
 returns to the learned neutral band. Short spikes, oscillation, face loss, and
 remaining tilted cannot cause repeated turns; **Recenter head position** explicitly relearns
@@ -418,7 +433,7 @@ Page Width and other choices for closer reading.
 2. Open **Gesture controls**, select **Palm swipe**, and choose the camera if needed. Position your full wrist and all five fingers inside
    the preview.
 3. Swipe right to go to the next page or left to go to the previous page; no lock is needed.
-4. Return the hand to its starting point, or lower it briefly, before another swipe. The return stroke does not turn a page.
+4. Let your hand settle at the center of the preview or where you started. Alternatively, lower it out of view before swiping again.
 
 ### Head tilt
 
@@ -430,7 +445,7 @@ Page Width and other choices for closer reading.
    reading posture.
 
 If movement feels backward, enable **Reverse page-turn direction**. The
-two-step calibration check confirms both directions without turning document
+optional **Practice turns** check confirms both directions without turning document
 pages. You can cancel it at any time. Closing setup also ends the check, so
 normal gesture page turns resume. **Turn off gestures** is always visible at the
 bottom of setup and releases the camera; closing setup alone keeps it enabled.

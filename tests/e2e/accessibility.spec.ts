@@ -142,6 +142,8 @@ test("keyboard opening and closing preserves orientation and restores document f
   await expect(back).toBeFocused();
   await expect(page.getByRole("button", { name: "Next page", exact: true })).toBeEnabled();
   await tab(page, browserName);
+  await expect(page.getByRole("button", { name: "Performance mode" })).toBeFocused();
+  await tab(page, browserName);
   await expect(page.getByRole("button", { name: "Next page", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByText("Page 2 of 3", { exact: true })).toBeVisible();

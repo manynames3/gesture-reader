@@ -43,6 +43,12 @@ function faceAtRoll(
 }
 
 describe("extractHeadRoll", () => {
+  it("handles a small, well-resolved face in a wide camera frame", () => {
+    const points = faceAtRoll(10, { eyeDistance: 0.04 });
+    expect(extractHeadRoll(points, 640, 480).facePresent).toBe(true);
+    expect(extractHeadRoll(points, 320, 240).facePresent).toBe(false);
+    expect(extractHeadRoll(faceAtRoll(10, { eyeDistance: .02 }), 640, 480).facePresent).toBe(false);
+  });
   it.each([[640, 480], [640, 360], [480, 640]])("measures physical roll with a %sx%s camera", (width, height) => {
     for (const angle of [-15, 15]) {
       const points = faceAtRoll(angle);
