@@ -5,19 +5,19 @@
 **Version 1.3.0.** The 130 MB DMG contains the Electron Mac reader. It is ad-hoc signed, not notarized. macOS may block it. You can use the web reader without installing anything. Each installation has a separate local library.
 
 - **Mac:** Open the disk image and drag Gesture Reader to Applications. The SHA-256 digest is `2bae4d324dac3585e9e5baae47c5ab5d9e6a5b6049374d1d8727d2c9ad798c05`.
-- **iPhone and iPad:** Open the web reader in Safari and choose Share → Add to Home Screen for the installable web app. Native Apple builds are in development, not on the App Store.
+- **iPhone and iPad:** Open the web reader in Safari and choose Share → Add to Home Screen for the installable web app. The [native Apple apps](apple/README.md) are development builds, not App Store releases.
 - **First turn:** Open a PDF, enable gestures and look straight ahead. Tilt right to advance, then return to center. The default is 8°. Switch to palm swipes under Gesture controls. Practice is optional.
 
 In synthetic replay, a 10° tilt took 50 ms to confirm after the first qualifying frame at 20 FPS, down from 100 ms. At 8 FPS it took 125 ms, down from 250 ms. These numbers exclude capture, vision inference and rendering. Physical first-attempt accuracy is still unverified.
 
 ![Gesture Reader — turn PDF pages without touching the computer](public/og.png)
 
-Gesture Reader is a local-first PDF library and reader for the web and macOS.
+Gesture Reader is a local-first PDF library and reader for the web and Mac, with native iOS, iPadOS, and macOS development targets.
 It turns one page at a time when the computer's camera recognizes either an
 open-palm swipe or a deliberate head tilt—all vision processing happens on the
 device. Tilt or swipe right to advance; tilt or swipe left to go back.
 
-The application combines the complete PDF.js reading experience with a
+The web and Electron apps combine the complete PDF.js reading experience with a
 responsive gesture state machine with a neutral reset between turns. PDFs, thumbnails, reading
 progress, bookmarks, camera frames, and hand landmarks are never sent to an
 application server.
@@ -111,6 +111,12 @@ hands-on testing. No claim of “works every time” is made.
   is hidden or closed.
 
 ## Architecture
+
+### Native Apple apps (development preview)
+
+The [Xcode project](apple/GestureReader.xcodeproj) contains separate iOS/iPadOS and macOS targets using shared SwiftUI, PDFKit, Vision, and AVFoundation code. They do not host the web app. The native Mac target is **not** the Electron DMG above. Each target keeps its own library. [Build instructions, feature differences, and tests](apple/README.md).
+
+### Web and Electron
 
 The web PWA and macOS application share the same React/TypeScript reader,
 gesture UI, domain types, and command flow. Platform-specific behavior is kept

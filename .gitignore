@@ -47,3 +47,11 @@ next-env.d.ts
 /work/
 /tmp/
 /output/pdf/
+apple/**/xcuserdata/
+apple/DerivedData/
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.p8
+*.ipa
+*.xcarchive/
